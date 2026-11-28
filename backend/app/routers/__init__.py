@@ -1,6 +1,8 @@
-"""业务路由汇总：所有模块共用一套资源路由，由领域服务完成分派。"""
+"""业务路由汇总：评估整改复核工作流路由需先于通用资源路由注册，
+避免 /api/eval-workflow 被 /api/{module} 动态路径抢先匹配。
+"""
 from __future__ import annotations
 
-from app.routers import resource
+from app.routers import eval_workflow, resource
 
-ROUTERS = [resource]
+ROUTERS = [eval_workflow, resource]

@@ -48,6 +48,106 @@
       </ul>
     </div>
 
+    <!-- 传承人管理：整改列表（评估签认联动，整改依据取自实际不合格评估） -->
+    <div v-if="meta.key === 'inheritor'" class="cross-module-panel" data-testid="rectification-board">
+      <h4>整改列表（评估签认联动）</h4>
+      <p v-if="!rectificationBoard.length" class="empty-line">暂无待整改传承人</p>
+      <div v-for="item in rectificationBoard" :key="item.inheritor_id" class="rectification-group">
+        <p class="rectification-head">
+          <strong>{{ item.姓名 }}</strong>（{{ item.传承项目 }}）传承状态：
+          <span class="cm-warn">{{ item.传承状态 }}</span>
+        </p>
+        <ul class="cross-module-list">
+          <li v-for="rect in item.整改项" :key="rect.evaluation_id" class="cross-module-item">
+            <span class="cm-label">
+              {{ rect.评估指标 }}评估 {{ rect.评估得分 }}分「{{ rect.评估结论 }}」：
+            </span>
+            <span>整改依据 {{ rect.整改依据 }}</span>
+            <span :class="{ 'cm-warn': rect.领取状态 === '待领取' }">（{{ rect.领取状态 }}）</span>
+            <button
+              class="link"
+              type="button"
+              :data-testid="`claim-${item.inheritor_id}-${rect.evaluation_id}`"
+              @click="claimRectificationAction(item.inheritor_id, rect.evaluation_id)"
+            >
+              {{ rect.领取状态 === '待领取' ? '领取整改' : '查看整改依据' }}
+            </button>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- 传承评估：冲突处理回执（评分与结论冲突的受理、复核与更正） -->
+    <div v-if="meta.key === 'evaluation'" class="cross-module-panel" data-testid="conflict-panel">
+      <h4>冲突处理回执</h4>
+      <p v-if="!conflictReceipts.length" class="empty-line">暂无评分与结论冲突的记录</p>
+      <div v-for="receipt in conflictReceipts" :key="receipt.id" class="receipt-card">
+        <p class="receipt-head">
+          <strong>{{ receipt.id }}</strong>
+          ｜{{ receipt.评估对象 }}｜{{ receipt.评估指标 }}
+          ｜原始记分：{{ receipt.原始记分.评估得分 }}分 /「{{ receipt.原始记分.评估结论 }}」
+        </p>
+        <p class="cm-warn">
+          {{ receipt.冲突原因 }}；受理状态：{{ receipt.受理状态 }}；回执状态：{{ receipt.状态 }}
+        </p>
+        <ul v-if="receipt.复核意见.length || receipt.待补登记.length" class="cross-module-list">
+          <li v-for="(op, i) in receipt.复核意见" :key="`op-${i}`" class="cross-module-item">
+            已登记：{{ op.复核人 }}：{{ op.复核意见 }}（{{ op.登记时间 }}）
+          </li>
+          <li v-for="(pd, i) in receipt.待补登记" :key="`pd-${i}`" class="cross-module-item">
+            <span class="cm-warn">待补：{{ pd.复核人 }}：{{ pd.待补原因 }}（{{ pd.提交时间 }}）</span>
+          </li>
+        </ul>
+        <div v-if="receipt.状态 !== '已更正'" class="receipt-forms">
+          <div class="receipt-form-row">
+            <input v-model="reviewForms[receipt.id].复核人" placeholder="复核人"
+              :data-testid="`reviewer-${receipt.id}`" />
+            <input v-model="reviewForms[receipt.id].复核意见" placeholder="复核意见（核验原始记分）"
+              :data-testid="`opinion-${receipt.id}`" />
+            <label class="receipt-check">
+              <input v-model="reviewForms[receipt.id].许可已生效" type="checkbox"
+                :data-testid="`qualified-${receipt.id}`" />
+              复核许可已生效
+            </label>
+            <button class="btn" type="button" :data-testid="`submit-review-${receipt.id}`"
+              @click="submitReviewAction(receipt.id)">
+              提交复核意见
+            </button>
+          </div>
+          <div class="receipt-form-row">
+            <input v-model="correctForms[receipt.id].评估结论" placeholder="更正后结论（如：不合格）"
+              :data-testid="`correct-conclusion-${receipt.id}`" />
+            <input v-model="correctForms[receipt.id].整改要求" placeholder="更正后整改要求"
+              :data-testid="`correct-requirement-${receipt.id}`" />
+            <button class="btn" type="button" :data-testid="`submit-correct-${receipt.id}`"
+              @click="submitCorrectAction(receipt.id)">
+              提交更正
+            </button>
+          </div>
+        </div>
+        <button class="link" type="button" :data-testid="`history-${receipt.evaluation_id}`"
+          @click="toggleHistory(receipt.evaluation_id)">
+          回查历史
+        </button>
+        <div v-if="histories[receipt.evaluation_id]" class="history-block">
+          <p>
+            当前：{{ histories[receipt.evaluation_id].当前记录.评估得分 }}分
+            /「{{ histories[receipt.evaluation_id].当前记录.评估结论 }}」
+          </p>
+          <ul class="cross-module-list">
+            <li v-for="(snap, i) in histories[receipt.evaluation_id].更正历史" :key="`snap-${i}`"
+              class="cross-module-item">
+              更正前：{{ snap.评估得分 }}分 /「{{ snap.评估结论 }}」（{{ snap.快照时间 }}）
+            </li>
+            <li v-for="claim in histories[receipt.evaluation_id].已领取整改" :key="claim.id"
+              class="cross-module-item">
+              已领取整改 {{ claim.id }}：评估#{{ claim.evaluation_id }}｜{{ claim.整改依据 }}｜{{ claim.状态 }}
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
     <table class="data-table">
       <thead>
         <tr>
@@ -108,13 +208,24 @@
 import { computed, onMounted, ref, watch } from 'vue'
 
 import {
+  claimRectification,
+  correctConflictEvaluation,
   createEntry,
   downloadEntries,
   listEntries,
+  loadConflictReceipts,
+  loadEvaluationHistory,
+  loadRectificationBoard,
   moduleMeta,
   runAction as applyAction,
+  submitReviewOpinion,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type {
+  ConflictReceipt,
+  EntryRow,
+  EvaluationHistory,
+  RectificationBoardItem,
+} from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -144,6 +255,87 @@ const statusSummary = computed(() =>
 // 跨模块联动数据
 const crossInheritorRows = ref<EntryRow[]>([])
 const crossMediaRows = ref<EntryRow[]>([])
+
+// 评估整改复核工作流数据
+const rectificationBoard = ref<RectificationBoardItem[]>([])
+const conflictReceipts = ref<ConflictReceipt[]>([])
+const reviewForms = ref<Record<string, { 复核人: string; 复核意见: string; 许可已生效: boolean }>>({})
+const correctForms = ref<Record<string, { 评估结论: string; 整改要求: string }>>({})
+const histories = ref<Record<number, EvaluationHistory>>({})
+
+async function refreshRectificationBoard() {
+  if (props.moduleKey !== 'inheritor') return
+  try {
+    rectificationBoard.value = await loadRectificationBoard()
+  } catch { /* 静默失败 */ }
+}
+
+async function refreshConflictReceipts() {
+  if (props.moduleKey !== 'evaluation') return
+  try {
+    conflictReceipts.value = await loadConflictReceipts()
+    for (const receipt of conflictReceipts.value) {
+      reviewForms.value[receipt.id] ??= { 复核人: '', 复核意见: '', 许可已生效: false }
+      correctForms.value[receipt.id] ??= { 评估结论: '', 整改要求: '' }
+    }
+  } catch { /* 静默失败 */ }
+}
+
+async function claimRectificationAction(inheritorId: number, evaluationId: number) {
+  errorMessage.value = ''
+  try {
+    const result = await claimRectification(inheritorId, evaluationId)
+    if (!result.ok) throw new Error(result.message)
+    errorMessage.value = result.message
+    await refreshRectificationBoard()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '领取整改失败'
+  }
+}
+
+async function submitReviewAction(receiptId: string) {
+  errorMessage.value = ''
+  try {
+    const form = reviewForms.value[receiptId]
+    const result = await submitReviewOpinion(receiptId, form)
+    // 许可未生效时后端返回 ok=false 并留存待补原因，同样展示给复核人
+    errorMessage.value = result.message
+    if (result.ok) form.复核意见 = ''
+    await refreshConflictReceipts()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '提交复核意见失败'
+  }
+}
+
+async function submitCorrectAction(receiptId: string) {
+  errorMessage.value = ''
+  try {
+    const form = correctForms.value[receiptId]
+    const result = await correctConflictEvaluation(
+      receiptId,
+      { 评估结论: form.评估结论, 整改要求: form.整改要求 },
+      '管理台更正',
+    )
+    if (!result.ok) throw new Error(result.message)
+    errorMessage.value = result.message
+    await Promise.all([refreshConflictReceipts(), reload()])
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '提交更正失败'
+  }
+}
+
+async function toggleHistory(evaluationId: number) {
+  errorMessage.value = ''
+  if (histories.value[evaluationId]) {
+    delete histories.value[evaluationId]
+    return
+  }
+  try {
+    histories.value[evaluationId] = await loadEvaluationHistory(evaluationId)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '历史回查失败'
+  }
+}
 
 const crossModuleInfo = computed(() => {
   // 评估模块：显示关联传承人审批状态
@@ -186,16 +378,22 @@ watch(
   async (newKey: string) => {
     crossInheritorRows.value = []
     crossMediaRows.value = []
+    rectificationBoard.value = []
+    conflictReceipts.value = []
+    histories.value = {}
     if (newKey === 'evaluation') {
       try {
         const result = await listEntries('inheritor', {})
         crossInheritorRows.value = result.items
       } catch { /* 静默失败 */ }
+      await refreshConflictReceipts()
     } else if (newKey === 'exhibition') {
       try {
         const result = await listEntries('media_coverage', {})
         crossMediaRows.value = result.items
       } catch { /* 静默失败 */ }
+    } else if (newKey === 'inheritor') {
+      await refreshRectificationBoard()
     }
   },
   { immediate: true },
@@ -240,10 +438,13 @@ async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
+    // 签认未受理时也要把冲突原因和本次受理状态展示给评估员
     if (!result.ok) throw new Error(result.message)
     await reload()
+    await Promise.all([refreshRectificationBoard(), refreshConflictReceipts()])
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+    await Promise.all([refreshRectificationBoard(), refreshConflictReceipts()])
   }
 }
 

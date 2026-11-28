@@ -79,3 +79,18 @@ npm run dev
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
 
+## 评估整改复核工作流
+
+传承评估签认与传承人管理联动，规则集中在 `backend/app/services/eval_workflow.py`：
+
+- 工序操作等指标采用 60 分及格线，评估得分与评估结论必须一致；
+  明确不合格的签认会把传承人置为「待整改」，不会写成正常传承。
+- 评分与结论互相冲突的记录签认不予受理，返回冲突原因和本次受理状态，
+  并生成冲突处理回执（`/api/eval-workflow/conflicts`），不能解除已在办理的整改。
+- 复核人凭回执核验原始记分后提交复核意见：许可未生效只留可回查的待补原因，
+  许可生效当场登记（`POST /api/eval-workflow/conflicts/{id}/review`）。
+- 更正材料保留更正前快照（`POST .../correct`），更正后可重新签认；
+  当时的分数、结论和已领取的整改可回查（`GET .../evaluations/{id}/history`）。
+- 整改按评估记录单独领取，整改依据取自实际不合格评估的整改要求
+  （`GET /api/eval-workflow/rectifications`、`POST .../rectifications/claim`）。
+

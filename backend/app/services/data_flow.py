@@ -5,6 +5,10 @@ import datetime
 from typing import Any, Callable
 
 from app.services.base import BaseModuleService
+from app.services.eval_workflow import (
+    detect_conflict,
+    is_qualified_conclusion,
+)
 from app.store import store
 
 
@@ -77,31 +81,46 @@ def flow_evaluation_to_inheritor(entry: dict[str, Any]) -> dict[str, Any]:
     当评估记录的状态变为「已签认」时：
     - 根据评估结论变更关联传承人的传承状态
     - 评估合格 → 传承人状态更新为「已认定」
-    - 评估不合格 → 传承人异常标记
+    - 评估不合格 → 传承人异常标记、传承状态「待整改」
+    - 评分与结论互相冲突 → 不联动，不能解除已在办理的整改
     """
     inheritor_rows = store.rows("inheritor")
     affected: list[int] = []
+    skipped: list[int] = []
     evaluation_name = entry.get("评估对象", "")
+    conflict = detect_conflict(entry)
 
     for row in inheritor_rows:
         inheritor_name = row.get("姓名", "")
         if evaluation_name and inheritor_name and inheritor_name in evaluation_name:
+            if conflict:
+                # 评分和结论互相冲突的记录不参与联动：
+                # 既不能改为正常传承，也不能解除已在办理的整改
+                skipped.append(int(row.get("id", 0)))
+                continue
             conclusion = entry.get("评估结论", "")
-            if "合格" in str(conclusion) or "优秀" in str(conclusion):
+            if is_qualified_conclusion(conclusion):
                 row["status"] = "已认定"
                 row["pending"] = False
                 row["abnormal"] = False
                 row["传承状态"] = "正常传承"
             else:
                 row["abnormal"] = True
+                row["pending"] = True
                 row["传承状态"] = "待整改"
             affected.append(int(row.get("id", 0)))
 
+    message = f"评估签认联动：已更新 {len(affected)} 位传承人状态"
+    if skipped:
+        message += f"；{len(skipped)} 位传承人因评分与结论冲突未联动"
+
     return {
         "ok": True,
-        "message": f"评估签认联动：已更新 {len(affected)} 位传承人状态",
+        "message": message,
         "affected_entity": "inheritor",
         "affected_ids": affected,
+        "skipped_ids": skipped,
+        "conflict": conflict,
     }
 
 
